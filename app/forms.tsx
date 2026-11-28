@@ -28,7 +28,7 @@ export function AvailabilityForm({ services }: Props) {
       })}
       toolname="check_availability"
       tooldescription="Lists free appointment slots for a physiotherapy service on a given weekday. Read-only: does not book anything."
-      toolautosubmit
+      toolautosubmit=""
     >
       <h2>Check availability</h2>
       <label>

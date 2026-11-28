@@ -6,7 +6,8 @@ declare module "react" {
   interface FormHTMLAttributes<T> {
     toolname?: string;
     tooldescription?: string;
-    toolautosubmit?: boolean;
+    /** Pass "" (empty string). React drops boolean `true` on unknown attributes. */
+    toolautosubmit?: "";
   }
   interface InputHTMLAttributes<T> {
     toolparamdescription?: string;
