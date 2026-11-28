@@ -5,6 +5,7 @@ import {
   bookAppointment, checkAvailability,
   type AvailabilityResult, type BookingResult,
 } from "./actions";
+import { agentSubmit } from "./agent-submit";
 
 type Props = { services: Record<string, string>; slots: readonly string[] };
 
@@ -14,12 +15,17 @@ const idleB: BookingResult = { status: "idle" };
 /** Read-only lookup: uncontrolled inputs, safe to autosubmit. */
 export function AvailabilityForm({ services }: Props) {
   const [state, formAction, pending] = useActionState(checkAvailability, idleA);
-  const shown = state;
+  const [agentResult, setAgentResult] = useState<AvailabilityResult | null>(null);
+  const shown = agentResult ?? state;
 
   return (
     <form
       id="availability"
       action={formAction}
+      onSubmit={agentSubmit((fd) => checkAvailability(idleA, fd), {
+        onAgentResult: setAgentResult,
+        onHumanSubmit: () => setAgentResult(null),
+      })}
       toolname="check_availability"
       tooldescription="Lists free appointment slots for a physiotherapy service on a given weekday. Read-only: does not book anything."
       toolautosubmit
@@ -48,16 +54,21 @@ export function AvailabilityForm({ services }: Props) {
 /** Commits a booking: controlled inputs, NO autosubmit, the user confirms. */
 export function BookingForm({ services, slots }: Props) {
   const [state, formAction, pending] = useActionState(bookAppointment, idleB);
+  const [agentResult, setAgentResult] = useState<BookingResult | null>(null);
   const [values, setValues] = useState({ name: "", email: "", service: "", date: "", time: "" });
   const [renders, setRenders] = useState(0);
   const set = (k: keyof typeof values) =>
     (e: { target: { value: string } }) => setValues((v) => ({ ...v, [k]: e.target.value }));
-  const shown = state;
+  const shown = agentResult ?? state;
 
   return (
     <form
       id="booking"
       action={formAction}
+      onSubmit={agentSubmit((fd) => bookAppointment(idleB, fd), {
+        onAgentResult: setAgentResult,
+        onHumanSubmit: () => setAgentResult(null),
+      })}
       toolname="book_appointment"
       tooldescription="Books a physiotherapy appointment for the user. The user reviews the details and confirms before it is sent."
     >
