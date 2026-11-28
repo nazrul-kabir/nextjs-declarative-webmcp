@@ -1,8 +1,35 @@
 // Acts as the "agent": drives declarative WebMCP tools over CDP (Chrome 153, headless).
 import puppeteer from "puppeteer-core";
 import fs from "node:fs";
+import os from "node:os";
 
-const BASE = "http://localhost:3100";
+// --browser edge|chrome (default: edge on Windows, chrome elsewhere). Override the binary with CHROME_PATH.
+const which = (process.argv.find((a, i, all) => all[i - 1] === "--browser") ?? (os.platform() === "win32" ? "edge" : "chrome")).toLowerCase();
+const CANDIDATES = {
+  win32: {
+    chrome: [process.env.PROGRAMFILES + "\\Google\\Chrome\\Application\\chrome.exe",
+             process.env["PROGRAMFILES(X86)"] + "\\Google\\Chrome\\Application\\chrome.exe",
+             process.env.LOCALAPPDATA + "\\Google\\Chrome\\Application\\chrome.exe"],
+    edge:   [process.env["PROGRAMFILES(X86)"] + "\\Microsoft\\Edge\\Application\\msedge.exe",
+             process.env.PROGRAMFILES + "\\Microsoft\\Edge\\Application\\msedge.exe"],
+  },
+  darwin: {
+    chrome: ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"],
+    edge:   ["/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"],
+  },
+  linux: {
+    chrome: ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable"],
+    edge:   ["/usr/bin/microsoft-edge", "/usr/bin/microsoft-edge-stable"],
+  },
+};
+const executablePath = process.env.CHROME_PATH
+  ?? (CANDIDATES[os.platform()]?.[which] ?? []).find((p) => p && fs.existsSync(p));
+if (!executablePath) {
+  console.error(`Could not find ${which}. Set CHROME_PATH to the browser's .exe path.`);
+  process.exit(1);
+}
+
+const BASE = process.env.BASE_URL ?? "http://localhost:3100";
 const out = { env: {}, checks: {} };
 const log = (...a) => console.log(...a);
 
@@ -16,9 +43,15 @@ const TUE = nextWeekday(2), WED = nextWeekday(3);
 const stats = async () => (await fetch(BASE + "/api/stats")).json();
 
 const browser = await puppeteer.launch({
-  executablePath: "/usr/bin/google-chrome", headless: true, args: ["--no-sandbox"],
+  executablePath, headless: true,
+  // edge://flags / chrome://flags live in the user's own profile; Puppeteer starts a fresh one,
+  // so WebMCP has to be switched on here. Harmless where it's already on.
+  args: [...(os.platform() === "linux" ? ["--no-sandbox"] : []), "--enable-features=WebMCP",
+         ...(process.env.EXTRA_ARGS ?? "").split(" ").filter(Boolean)],
 });
-out.env.chrome = await browser.version();
+out.env.browser = which;
+out.env.executablePath = executablePath;
+out.env.version = await browser.version();
 
 async function agentPage(url, { js = true } = {}) {
   const page = await browser.newPage();
@@ -30,7 +63,8 @@ async function agentPage(url, { js = true } = {}) {
   const waiters = new Map();
   cdp.on("WebMCP.toolsAdded", (e) => e.tools.forEach((t) => tools.set(t.name, t)));
   cdp.on("WebMCP.toolsRemoved", (e) => e.tools.forEach((t) => tools.delete(t.name)));
-  cdp.on("WebMCP.toolResponded", (e) => waiters.get(e.invocationId)?.(e));
+  const early = new Map();
+  cdp.on("WebMCP.toolResponded", (e) => { const w = waiters.get(e.invocationId); w ? w(e) : early.set(e.invocationId, e); });
   await cdp.send("WebMCP.enable");
   await page.goto(url, { waitUntil: js ? "networkidle0" : "load" });
   await new Promise((r) => setTimeout(r, 300));
@@ -39,7 +73,7 @@ async function agentPage(url, { js = true } = {}) {
     const t = tools.get(name);
     if (!t) throw new Error(`tool ${name} not registered`);
     const { invocationId } = await cdp.send("WebMCP.invokeTool", { frameId: t.frameId, toolName: name, input });
-    const responded = new Promise((res) => waiters.set(invocationId, res));
+    const responded = early.has(invocationId) ? Promise.resolve(early.get(invocationId)) : new Promise((res) => waiters.set(invocationId, res));
     return { invocationId, responded };
   }
   const settle = (p, ms = 6000) =>
@@ -71,6 +105,34 @@ async function agentPage(url, { js = true } = {}) {
     hydratedDom: dom,
     reactWarnings: a.consoleMsgs.filter((m) => /toolautosubmit|non-boolean/i.test(m)),
   };
+  await a.page.close();
+}
+
+// ---------- Check 1b: toolautosubmit="false" (presence-based attribute) ----------
+{
+  const a = await agentPage(BASE + "/lab");
+  await a.page.evaluate(() => {
+    const mk = (id, attr) => `<form id="${id}" toolname="${id}" tooldescription="Books an appointment" ${attr}><input name="q"><button>Confirm</button></form>`;
+    document.body.insertAdjacentHTML("beforeend", mk("probe_false", 'toolautosubmit="false"') + mk("probe_absent", ""));
+    window.__subs = [];
+    for (const id of ["probe_false", "probe_absent"]) document.getElementById(id).addEventListener("submit", (e) => {
+      window.__subs.push({ form: id, agentInvoked: e.agentInvoked });
+      e.preventDefault();
+      if (typeof e.respondWith === "function") e.respondWith(Promise.resolve({ booked: true, form: id }));
+    });
+  });
+  await new Promise((r) => setTimeout(r, 400));
+  const res = {};
+  for (const id of ["probe_false", "probe_absent"]) {
+    const call = await a.invoke(id, { q: "Alex Virtanen" });
+    const resp = await a.settle(call.responded, 2500);          // nobody clicks anything
+    res[id] = {
+      annotations: a.tools.get(id)?.annotations ?? null,
+      submitsWithoutClick: await a.page.evaluate((n) => window.__subs.filter((x) => x.form === n), id),
+      agentGot: resp,
+    };
+  }
+  out.checks.c1b_toolautosubmit_false = res;
   await a.page.close();
 }
 
@@ -189,5 +251,17 @@ async function agentPage(url, { js = true } = {}) {
 }
 
 await browser.close();
-fs.writeFileSync("/root/wm/results.json", JSON.stringify(out, null, 2));
-log(JSON.stringify(out, null, 2));
+const file = `results-${which}.json`;
+fs.writeFileSync(file, JSON.stringify(out, null, 2));
+const c = out.checks;
+const row = (name, ok, note) => console.log(`${ok ? "PASS" : "FAIL"}  ${name.padEnd(42)} ${note}`);
+console.log(`\n${out.env.version}  (${executablePath})`);
+console.log(`Tools found: ${Object.keys(out.schemas).join(", ") || "NONE (is WebMCP available in this browser?)"}\n`);
+row("1 toolautosubmit={true} dropped by React", !c.c1_toolautosubmit.hydratedDom.bool && c.c1_toolautosubmit.hydratedDom.empty, "(expected: dropped; \"\" kept)");
+row('1b toolautosubmit="false" still autosubmits', c.c1b_toolautosubmit_false.probe_false.submitsWithoutClick.length === 1 && c.c1b_toolautosubmit_false.probe_absent.submitsWithoutClick.length === 0, "(expected: \"false\" submits, absent waits)");
+row("3 agent fill updates React state", c.c3_controlled_inputs.afterFill.reactState.name === "Alex Virtanen", "");
+row("3 waits for user, then respondWith", !c.c3_controlled_inputs.autoSubmittedBeforeUserClick && c.c3_controlled_inputs.agentGotAfterUserConfirm.status === "Completed", "");
+row("4a respondWith + Server Action", c.c4_respondWith_server_action.agentOk.status === "Completed" && c.c4_respondWith_server_action.serverActionRunsPerAgentCall === 1, "");
+row("4b Server Action alone -> agent error", c.c4_respondWith_server_action.actionOnlyNoRespondWith.agentGot.status === "Error", "(expected: Error)");
+row("5 tools registered with JS off", c.c5_before_hydration.toolsRegisteredWithJsDisabled.length === 2, "");
+console.log(`\nFull details: ${file}`);
