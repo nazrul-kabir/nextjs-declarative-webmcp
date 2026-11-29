@@ -2,7 +2,8 @@
 body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #1c2430; background: #f6f7f9; }
 main { max-width: 960px; margin: 0 auto; padding: 32px 20px; }
 h1 { margin: 0 0 4px; font-size: 28px; }
-.lead { margin: 0 0 24px; color: #5a6475; }
+.lead { margin: 0 0 12px; color: #5a6475; }
+.notice { margin: 0 0 24px; padding: 10px 14px; border-radius: 8px; background: #fff7e0; color: #6b4e00; font-size: 14px; }
 .grid { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
 form { background: #fff; border: 1px solid #dde1e7; border-radius: 12px; padding: 20px; display: grid; gap: 12px; align-content: start; }
 form h2 { margin: 0; font-size: 18px; }
