@@ -15,6 +15,8 @@ output { font: 12px ui-monospace, monospace; color: #5a6475; word-break: break-a
 .result { margin: 0; padding: 10px; border-radius: 8px; font-size: 13px; white-space: pre-wrap; }
 .result.ok, .result.booked { background: #e6f6ee; color: #0f5132; }
 .result.error { background: #fdecec; color: #8a1c1c; }
+.source { margin: 24px 0 0; font-size: 14px; color: #5a6475; }
+.source a { color: #0b7fab; }
 
 /* WebMCP: show the user which form the agent is driving. */
 form:tool-form-active { outline: 2px dashed #0b7fab; outline-offset: 4px; }

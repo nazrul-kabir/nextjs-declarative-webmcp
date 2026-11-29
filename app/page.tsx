@@ -13,6 +13,12 @@ export default function Page() {
         <AvailabilityForm services={SERVICES} slots={SLOTS} />
         <BookingForm services={SERVICES} slots={SLOTS} />
       </div>
+      <p className="source">
+        Source code and test results:{" "}
+        <a href="https://github.com/nazrul-kabir/nextjs-declarative-webmcp">
+          github.com/nazrul-kabir/nextjs-declarative-webmcp
+        </a>
+      </p>
     </main>
   );
 }
