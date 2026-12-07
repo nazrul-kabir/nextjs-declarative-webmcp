@@ -10,7 +10,11 @@ import type { FormEvent } from "react";
  */
 export function agentSubmit<R>(
   run: (fd: FormData) => Promise<R>,
-  hooks: { onAgentResult?: (r: R) => void; onHumanSubmit?: () => void } = {},
+  hooks: {
+    onAgentResult?: (r: R) => void;
+    onAgentError?: (error: unknown) => void;
+    onHumanSubmit?: () => void;
+  } = {},
 ) {
   return (e: FormEvent<HTMLFormElement>) => {
     const native = e.nativeEvent as SubmitEvent;
@@ -21,6 +25,6 @@ export function agentSubmit<R>(
     e.preventDefault(); // also stops React from running the form's action
     const result = run(new FormData(e.currentTarget, native.submitter));
     native.respondWith(result); // must be called synchronously, inside the event
-    result.then(hooks.onAgentResult);
+    result.then(hooks.onAgentResult, hooks.onAgentError ?? (() => {}));
   };
 }
